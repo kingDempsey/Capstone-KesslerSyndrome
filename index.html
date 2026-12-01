@@ -35,7 +35,26 @@
             color: #171219;
             font-family: 'Inter', sans-serif;
             overflow-x: hidden;
-            font-size: 14px;
+            font-size: 16px;
+        }
+
+        .row-light p,
+        .row-dark p,
+        .row-navy p {
+            font-size: clamp(1rem, calc(0.94rem + 0.2vw), 1.125rem);
+            line-height: 1.75;
+        }
+
+        .row-light h3,
+        .row-dark h3,
+        .row-navy h3 {
+            font-size: clamp(1.125rem, calc(1.05rem + 0.25vw), 1.25rem);
+            line-height: 1.4;
+        }
+
+        .row-light a .text-xs {
+            font-size: 0.9375rem;
+            line-height: 1.55;
         }
 
         /* Editorial Alternating Row Styling */
@@ -163,7 +182,7 @@
                 <span class="text-sm font-bold tracking-widest uppercase text-offwhite">KESSLER<span class="text-brandorange">.SYNDROME </span></span>
             </div>
 
-            <nav class="hidden md:flex items-center space-x-8 text-xs font-semibold tracking-wider uppercase text-slateaccent">
+            <nav class="hidden lg:flex items-center space-x-3 xl:space-x-5 2xl:space-x-8 text-xs xl:text-sm font-semibold tracking-wider uppercase text-slateaccent">
                 <a href="#row1" class="hover:text-offwhite transition-colors">01. Origin</a>
                 <a href="#row2" class="hover:text-offwhite transition-colors">02. Impacts</a>
                 <a href="#row3" class="hover:text-offwhite transition-colors">03. Active Removal</a>
@@ -172,7 +191,7 @@
                 <a href="works-cited.html" class="hover:burntorange transition text-burntorange">Works Cited</a>
             </nav>
 
-            <a href="#row3" class="px-4 py-2 rounded bg-brandorange text-coffee font-bold text-xs uppercase tracking-wider hover:bg-opacity-90 transition-all">
+            <a href="#row3" class="px-4 py-2 rounded bg-brandorange text-coffee font-bold text-sm uppercase tracking-wider hover:bg-opacity-90 transition-all">
                 Explore Solutions
             </a>
         </div>

@@ -1,0 +1,1281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Orbital Risk Simulator | Kessler Cascade</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="assets/earth-land-paths.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Inter:wght@300;400;600;700&display=swap');
+
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body {
+      background: #030712;
+      color: #e5e7eb;
+      font-family: Inter, sans-serif;
+      user-select: none;
+    }
+    .font-mono-tech { font-family: 'Share Tech Mono', monospace; }
+    .glass-panel {
+      background: rgb(18 22 28 / 88%);
+      border: 1px solid rgb(124 138 153 / 24%);
+      box-shadow: 0 8px 32px rgb(0 0 0 / 44%);
+      backdrop-filter: blur(12px);
+    }
+    .sat-label {
+      position: fixed;
+      z-index: 15;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      transition: opacity 120ms linear;
+      white-space: nowrap;
+    }
+    .sat-readout {
+      padding: 5px 8px;
+      color: #f2ea5c;
+      background: rgb(12 14 17 / 75%);
+      border-left: 2px solid #e6df54;
+      font: 11px/1.35 'Share Tech Mono', monospace;
+      text-shadow: 0 1px 3px #000;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .sat-readout.secondary-sat { color: #b7c3d0; border-left-color: #687587; }
+    .sat-readout.status-risk { color: #e5b46d; border-left-color: #b58648; }
+    .sat-readout.status-destroyed { color: #df8d8d; border-left-color: #964c4c; }
+    .sat-readout-title { font-weight: 700; letter-spacing: .08em; }
+    .sat-readout-sub { color: #d3d8df; font-size: 9px; }
+    .scanlines {
+      background: linear-gradient(transparent 50%, rgb(0 0 0 / 13%) 50%);
+      background-size: 100% 4px;
+      pointer-events: none;
+    }
+    input[type="range"] { accent-color: #d6c95a; }
+    button:focus-visible, input:focus-visible {
+      outline: 2px solid #e6df54;
+      outline-offset: 2px;
+    }
+    @media (max-width: 760px) {
+      .hud-panel { width: min(42vw, 290px); }
+      .hud-header-title { font-size: 14px; }
+      .hud-header-subtitle { font-size: 9px; }
+    }
+    @media (max-width: 520px) {
+      .hud-panel { top: 72px; width: calc(50vw - 18px); max-height: calc(100vh - 82px); }
+      .hud-left { left: 8px; }
+      .hud-right { right: 8px; }
+      .hud-header { padding: 10px; }
+      .hud-header-subtitle { display: none; }
+    }
+  </style>
+</head>
+<body class="relative h-screen w-screen overflow-hidden">
+  <div id="canvas-container" class="absolute inset-0 h-full w-full"></div>
+  <div id="labels-layer" class="pointer-events-none absolute inset-0"></div>
+  <div class="scanlines pointer-events-none absolute inset-0 z-10"></div>
+
+  <header class="hud-header absolute inset-x-0 top-0 z-20 flex items-center justify-between p-4 pointer-events-none">
+    <div class="pointer-events-auto">
+      <h1 class="hud-header-title font-mono-tech text-lg font-bold uppercase tracking-widest text-[#e6df54]">Orbital Risk Simulator</h1>
+      <p class="hud-header-subtitle font-mono-tech text-[10px] tracking-[.2em] text-[#9ba5b1]">KESSLER SYNDROME CASCADE TELEMETRY</p>
+    </div>
+    <div id="sim-status-pill" class="pointer-events-auto rounded-[10px] border border-[#434851] bg-[#32363d]/90 px-3 py-1.5 font-mono-tech text-[10px] text-[#c8ccd2]">Nominal</div>
+  </header>
+
+  <aside aria-label="Orbital telemetry" class="hud-panel hud-left absolute left-4 top-20 z-20 w-72 max-h-[calc(100vh-100px)] space-y-3 overflow-y-auto pr-1">
+    <section class="glass-panel rounded-xl p-3">
+      <h2 class="mb-2 border-b border-[#454a52] pb-1 font-mono-tech text-xs uppercase tracking-wider text-[#d6c95a]">Cascade Telemetry</h2>
+      <div class="grid grid-cols-2 gap-2 font-mono-tech">
+        <div class="rounded-lg bg-black/25 p-2"><div id="stat-active" class="text-sm text-[#9fb0c2]">6 / 6</div><div class="text-[9px] text-[#89919b]">ACTIVE ASSETS</div></div>
+        <div class="rounded-lg bg-black/25 p-2"><div id="stat-trackable" class="text-sm text-[#c8ccd2]">67,420</div><div class="text-[9px] text-[#89919b]">TRACKABLE OBJECTS</div></div>
+        <div class="col-span-2 rounded-lg bg-black/25 p-2"><div id="stat-prob" class="text-sm text-[#c8ccd2]">0.04 / yr</div><div class="text-[9px] text-[#89919b]">CASCADE COLLISION FLUX</div></div>
+      </div>
+      <div id="cascade-progress-wrap" class="mt-3 hidden">
+        <div class="mb-1 flex justify-between font-mono-tech text-[10px] text-[#c8ccd2]"><span id="cascade-stage-text">Initial collision detected — fragments dispersing</span><span id="cascade-timer">T+0.0s</span></div>
+        <div class="h-1.5 overflow-hidden rounded bg-[#202329]"><div id="cascade-progress-bar" class="h-full bg-[#d6c95a] transition-[width] duration-150" style="width:0%"></div></div>
+      </div>
+    </section>
+    <section class="glass-panel rounded-xl p-3">
+      <h2 class="mb-2 border-b border-[#454a52] pb-1 font-mono-tech text-xs uppercase tracking-wider text-[#d6c95a]">Tracked LEO Assets</h2>
+      <div id="asset-list" class="space-y-1.5"></div>
+    </section>
+  </aside>
+
+  <aside aria-label="Asset inspector and simulation controls" class="hud-panel hud-right absolute right-4 top-20 z-20 w-72 max-h-[calc(100vh-100px)] space-y-3 overflow-y-auto pr-1">
+    <section class="glass-panel rounded-xl p-3">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div><p id="insp-category" class="font-mono-tech text-[9px] uppercase tracking-wider text-[#9ba5b1]">Crewed Station</p><h2 id="insp-name" class="text-sm font-semibold text-[#ece8ce]">ISS (Zarya)</h2></div>
+        <span id="insp-status" class="shrink-0 rounded-[10px] border border-[#3c4048] bg-[#2a2d33] px-2 py-0.5 font-mono-tech text-[10px] text-[#9fb0c2]">Nominal</span>
+      </div>
+      <dl class="space-y-1 font-mono-tech text-[10px] text-[#aeb5be]">
+        <div class="flex justify-between gap-2"><dt>Perigee / Apogee</dt><dd id="insp-alt">414.7 / 419.1</dd></div>
+        <div class="flex justify-between gap-2"><dt>Latitude / Longitude</dt><dd id="insp-inc">39.6° / -77.4°</dd></div>
+        <div class="flex justify-between gap-2"><dt>Velocity</dt><dd id="insp-vel">7.66 km/s</dd></div>
+      </dl>
+      <p id="insp-desc" class="mt-2 text-[10px] leading-relaxed text-[#9ba5b1]">Low-altitude crewed orbital laboratory exposed to secondary fragments decaying from higher shells.</p>
+    </section>
+    <section class="glass-panel space-y-3 rounded-xl p-3">
+      <h2 class="border-b border-[#454a52] pb-1 font-mono-tech text-xs uppercase tracking-wider text-[#d6c95a]">Simulation Controls</h2>
+      <div class="grid grid-cols-2 gap-2">
+        <button id="trigger-cascade-btn" type="button" class="col-span-2 rounded-lg border border-[#b58648] bg-[#4a4133] px-3 py-2 font-mono-tech text-[10px] font-bold uppercase text-[#e5c27e] hover:bg-[#5a4b36]">Trigger Cascade</button>
+        <button id="reset-sim-btn" type="button" class="rounded-lg border border-[#454a52] bg-[#292d34] px-2 py-1.5 font-mono-tech text-[10px] text-[#c8ccd2] hover:bg-[#353a42]">Reset Simulation</button>
+        <button id="reset-camera-btn" type="button" class="rounded-lg border border-[#454a52] bg-[#292d34] px-2 py-1.5 font-mono-tech text-[10px] text-[#c8ccd2] hover:bg-[#353a42]">Reset View</button>
+      </div>
+      <label class="flex items-center justify-between gap-2 font-mono-tech text-[10px] text-[#aeb5be]"><span>Simulation speed <strong id="speed-value" class="text-[#d6c95a]">1.0x</strong></span><input id="speed-slider" type="range" min="0.2" max="3" step="0.1" value="1" class="w-24"></label>
+      <button id="toggle-labels-btn" type="button" class="w-full rounded-lg border border-[#454a52] bg-[#292d34] px-2 py-1.5 font-mono-tech text-[10px] text-[#d6dade] hover:bg-[#353a42]">Toggle Satellite Labels</button>
+      <button id="open-summary-btn" type="button" class="hidden w-full items-center justify-center rounded-lg border border-[#b58648] bg-[#4a4133] px-2 py-1.5 font-mono-tech text-[10px] text-[#e5c27e]">View Cascade Summary</button>
+    </section>
+  </aside>
+
+  <div id="impact-modal" class="fixed inset-0 z-30 hidden items-center justify-center bg-black/75 p-4" role="dialog" aria-modal="true" aria-labelledby="impact-modal-title">
+    <section class="glass-panel w-full max-w-md rounded-xl p-5">
+      <div class="flex items-start justify-between gap-4">
+        <div><p class="font-mono-tech text-[10px] uppercase tracking-widest text-[#d6c95a]">Simulation summary</p><h2 id="impact-modal-title" class="mt-1 text-lg font-semibold">Cascade event outcome</h2></div>
+        <button id="close-modal-btn" type="button" aria-label="Close summary" class="rounded border border-[#454a52] px-2 py-1 text-[#c8ccd2]">×</button>
+      </div>
+      <p class="mt-4 text-sm leading-relaxed text-[#b8bec7]">Debris density has reached a critical level across Low Earth Orbit. Multiple tracked assets are at risk or offline, and collision likelihood has increased significantly.</p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button id="modal-close-footer-btn" type="button" class="rounded border border-[#454a52] px-3 py-2 font-mono-tech text-xs text-[#c8ccd2]">Close</button>
+        <button id="modal-reset-btn" type="button" class="rounded border border-[#b58648] bg-[#4a4133] px-3 py-2 font-mono-tech text-xs text-[#e5c27e]">Reset Simulation</button>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const EARTH_RADIUS = 10;
+    let scene, camera, renderer, controls;
+    const earthGroup = new THREE.Group();
+    earthGroup.rotation.y = -3.7;
+    const labelsLayer = document.getElementById('labels-layer');
+    const sunDirection = new THREE.Vector3(50, 20, 30).normalize();
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x030712);
+    camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 650);
+    camera.position.set(-2.5, 5.2, 31.5);
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    document.getElementById('canvas-container').appendChild(renderer.domElement);
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = EARTH_RADIUS + 1.5;
+    controls.maxDistance = 70;
+    scene.add(earthGroup);
+    scene.add(new THREE.AmbientLight(0x718096, 0.7));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.4);
+    keyLight.position.copy(sunDirection).multiplyScalar(80);
+    scene.add(keyLight);
+
+    function noise2D(x, y) {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const fx = x - ix;
+      const fy = y - iy;
+      const smoothX = fx * fx * (3 - 2 * fx);
+      const smoothY = fy * fy * (3 - 2 * fy);
+      const hash = (px, py) => {
+        const value = Math.sin(px * 127.1 + py * 311.7) * 43758.5453;
+        return value - Math.floor(value);
+      };
+      const top = hash(ix, iy) * (1 - smoothX) + hash(ix + 1, iy) * smoothX;
+      const bottom = hash(ix, iy + 1) * (1 - smoothX) + hash(ix + 1, iy + 1) * smoothX;
+      return top * (1 - smoothY) + bottom * smoothY;
+    }
+
+    function fbm(x, y, octaves) {
+      let total = 0;
+      let amplitude = 0.5;
+      let amplitudeTotal = 0;
+      for (let octave = 0; octave < octaves; octave++) {
+        total += noise2D(x, y) * amplitude;
+        amplitudeTotal += amplitude;
+        x *= 2;
+        y *= 2;
+        amplitude *= 0.5;
+      }
+      return total / amplitudeTotal;
+    }
+
+    function generatePhotorealisticEarthTextures() {
+      const width = 1024;
+      const height = 512;
+      const albedoCanvas = document.createElement('canvas');
+      const specCanvas = document.createElement('canvas');
+      const nightCanvas = document.createElement('canvas');
+      [albedoCanvas, specCanvas, nightCanvas].forEach(canvas => {
+        canvas.width = width;
+        canvas.height = height;
+      });
+
+      const albedoCtx = albedoCanvas.getContext('2d');
+      const specCtx = specCanvas.getContext('2d');
+      const nightCtx = nightCanvas.getContext('2d');
+      const landMaskCanvas = document.createElement('canvas');
+      landMaskCanvas.width = width;
+      landMaskCanvas.height = height;
+      const landMaskCtx = landMaskCanvas.getContext('2d');
+      landMaskCtx.scale(width / 360, height / 180);
+      landMaskCtx.fillStyle = '#fff';
+      landMaskCtx.fill(new Path2D(window.EARTH_LAND_PATHS));
+      const landMask = landMaskCtx.getImageData(0, 0, width, height).data;
+      const albedoPixels = albedoCtx.createImageData(width, height);
+      const specPixels = specCtx.createImageData(width, height);
+      const desertRegions = [
+        [[-17, 18], [-12, 28], [-4, 31], [5, 30], [11, 33], [24, 31], [34, 27], [37, 20], [28, 15], [17, 16], [7, 20], [-4, 18]],
+        [[35, 17], [42, 12], [53, 16], [59, 23], [55, 30], [46, 31], [39, 25]],
+        [[66, 39], [75, 43], [85, 49], [95, 47], [97, 42], [91, 37], [79, 35], [71, 37]],
+        [[96, 43], [104, 49], [116, 46], [119, 41], [111, 37], [101, 38]],
+        [[114, -22], [121, -17], [134, -19], [139, -25], [136, -32], [126, -35], [117, -30]],
+        [[-74, -18], [-69, -17], [-68, -25], [-70, -30], [-73, -27]],
+        [[16, -18], [22, -19], [29, -23], [27, -29], [21, -30], [17, -25]],
+        [[-119, 31], [-115, 33], [-111, 37], [-106, 36], [-108, 32], [-114, 29]]
+      ];
+      const mountainRegions = [
+        [[-126, 48], [-120, 57], [-114, 61], [-107, 53], [-105, 45], [-110, 34], [-116, 32], [-120, 40]],
+        [[-78, 8], [-72, 10], [-66, -4], [-68, -20], [-70, -39], [-74, -54], [-77, -50], [-75, -28]],
+        [[-7, 43], [0, 47], [8, 49], [16, 47], [18, 44], [11, 42], [3, 43]],
+        [[70, 28], [76, 35], [86, 38], [96, 33], [93, 28], [83, 27], [76, 25]],
+        [[32, -5], [35, 3], [40, 12], [43, 9], [41, 0], [38, -7]],
+        [[137, 36], [140, 43], [144, 45], [146, 40], [143, 35]]
+      ];
+      const isInsideRegion = (longitude, latitude, polygon) => {
+        let inside = false;
+        for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+          const [xi, yi] = polygon[i];
+          const [xj, yj] = polygon[j];
+          const crossesLatitude = (yi > latitude) !== (yj > latitude);
+          if (crossesLatitude && longitude < ((xj - xi) * (latitude - yi)) / (yj - yi) + xi) {
+            inside = !inside;
+          }
+        }
+        return inside;
+      };
+
+      for (let y = 0; y < height; y++) {
+        const latitude = 90 - (y / (height - 1)) * 180;
+        const absLatitude = Math.abs(latitude);
+        for (let x = 0; x < width; x++) {
+          const index = y * width + x;
+          const pixel = index * 4;
+          const longitude = (x / (width - 1)) * 360 - 180;
+          const isLand = landMask[pixel + 3] > 0;
+          const broadNoise = fbm(x / 38 + 4.7, y / 24 - 2.1, 5);
+          const detailNoise = fbm(x / 5.5 + 13.2, y / 4.5 - 8.6, 2);
+          let red, green, blue;
+
+          if (isLand) {
+            const isDesert = desertRegions.some(region => isInsideRegion(longitude, latitude, region));
+            const isMountain = mountainRegions.some(region => isInsideRegion(longitude, latitude, region));
+            let base;
+            if (absLatitude > 73) {
+              base = [183, 192, 188];
+            } else if (isDesert) {
+              base = [164, 137, 92];
+            } else if (isMountain) {
+              base = [105, 111, 91];
+            } else if (absLatitude < 15) {
+              base = [55, 96, 61];
+            } else if (absLatitude < 52) {
+              base = [69, 103, 70];
+            } else {
+              base = [111, 119, 99];
+            }
+            const elevation = isMountain ? broadNoise * 0.7 + detailNoise * 0.3 : broadNoise;
+            const shade = 0.72 + elevation * 0.52 + detailNoise * 0.12;
+            red = base[0] * shade;
+            green = base[1] * shade;
+            blue = base[2] * shade;
+            specPixels.data[pixel] = 18;
+            specPixels.data[pixel + 1] = 18;
+            specPixels.data[pixel + 2] = 18;
+          } else {
+            const oceanNoise = (broadNoise - 0.5) * 16;
+            const tropical = absLatitude < 25;
+            red = (tropical ? 10 : 7) + oceanNoise;
+            green = (tropical ? 72 : 43) + oceanNoise;
+            blue = (tropical ? 91 : 72) + oceanNoise * 1.2;
+            specPixels.data[pixel] = 142;
+            specPixels.data[pixel + 1] = 142;
+            specPixels.data[pixel + 2] = 142;
+          }
+
+          albedoPixels.data[pixel] = Math.max(0, Math.min(255, red));
+          albedoPixels.data[pixel + 1] = Math.max(0, Math.min(255, green));
+          albedoPixels.data[pixel + 2] = Math.max(0, Math.min(255, blue));
+          albedoPixels.data[pixel + 3] = 255;
+          specPixels.data[pixel + 3] = 255;
+        }
+      }
+      albedoCtx.putImageData(albedoPixels, 0, 0);
+      specCtx.putImageData(specPixels, 0, 0);
+
+      const cities = [
+        [-123.1, 49.3, 0.6, 0.48], [-122.3, 47.6, 0.6, 0.48], [-122.4, 37.8, 0.9, 0.7],
+        [-118.2, 34.1, 1.5, 1], [-117.2, 32.7, 0.6, 0.48], [-112.1, 33.4, 0.7, 0.5],
+        [-104.9, 39.7, 0.6, 0.48], [-96.8, 32.8, 1, 0.7], [-95.4, 29.8, 1, 0.72],
+        [-97.7, 30.3, 0.55, 0.42], [-98.5, 29.4, 0.55, 0.42], [-94.6, 39.1, 0.5, 0.4],
+        [-93.3, 44.9, 0.6, 0.46], [-87.6, 41.9, 1, 0.8], [-83, 42.3, 0.8, 0.62],
+        [-81.7, 41.5, 0.55, 0.48], [-79.4, 43.7, 0.9, 0.62], [-73.6, 45.5, 0.65, 0.48],
+        [-71.1, 42.4, 0.75, 0.58], [-74, 40.7, 1.6, 1], [-75.2, 39.9, 0.65, 0.5],
+        [-77, 38.9, 0.8, 0.6], [-80.2, 25.8, 0.8, 0.62], [-84.4, 33.8, 0.7, 0.55],
+        [-99.1, 19.4, 1.3, 0.9], [-90.1, 29.9, 0.45, 0.38], [-79.5, 8.9, 0.45, 0.35],
+        [-79.5, 8, 0.4, 0.32], [-74.1, 4.7, 0.8, 0.58], [-66.9, 10.5, 0.55, 0.42],
+        [-77, -12, 0.75, 0.5], [-70.7, -33.4, 0.65, 0.48], [-58.4, -34.6, 0.9, 0.68],
+        [-46.6, -23.6, 1.5, 1], [-43.2, -22.9, 0.9, 0.65], [-49.3, -25.4, 0.55, 0.42],
+        [-38.5, -12.9, 0.55, 0.4], [-3.2, 55.8, 1, 0.7], [2.4, 48.9, 1.2, 0.85],
+        [4.9, 52.4, 0.9, 0.62], [4.4, 51.2, 0.65, 0.5], [6.9, 50.9, 0.8, 0.65],
+        [8.7, 50.1, 0.7, 0.55], [13.4, 52.5, 0.85, 0.6], [9.2, 45.5, 0.8, 0.62],
+        [-3.7, 40.4, 0.7, 0.55], [2.2, 41.4, 0.65, 0.5], [12.5, 41.9, 0.7, 0.55],
+        [23.7, 37.9, 0.65, 0.5], [28.9, 41, 0.9, 0.7], [30.5, 50.5, 0.7, 0.55],
+        [37.6, 55.8, 1.1, 0.82], [31.2, 30, 0.9, 0.65], [3.4, 6.5, 0.8, 0.58],
+        [28, -26.2, 0.9, 0.68], [36.8, -1.3, 0.6, 0.46], [55.3, 25.2, 0.8, 0.62],
+        [46.7, 24.7, 0.65, 0.5], [35.2, 31.8, 0.55, 0.42], [67, 24.9, 0.8, 0.58],
+        [72.9, 19.1, 1, 0.7], [77.6, 12.9, 0.7, 0.5], [88.4, 22.6, 0.8, 0.58],
+        [77.2, 28.6, 1.2, 0.85], [90.4, 23.8, 1, 0.7], [73.1, 33.7, 0.55, 0.42],
+        [74.4, 31.5, 0.65, 0.48], [116.4, 39.9, 1, 0.72], [121.5, 31.2, 1.4, 1],
+        [113.3, 23.1, 1.3, 0.9], [114.1, 22.3, 0.8, 0.58], [104.1, 30.7, 0.8, 0.58],
+        [114.3, 30.6, 0.85, 0.62], [126.9, 37.6, 1, 0.72], [139.7, 35.7, 1.6, 1.05],
+        [135.5, 34.7, 1.1, 0.8], [130.4, 33.6, 0.7, 0.52], [121.5, 25, 0.75, 0.52],
+        [120.9, 14.6, 0.9, 0.64], [100.5, 13.8, 0.9, 0.64], [103.8, 1.3, 0.65, 0.48],
+        [106.8, -6.2, 1, 0.7], [106.7, 10.8, 0.65, 0.48], [3.1, 36.8, 0.55, 0.42],
+        [18.4, -33.9, 0.7, 0.5], [151.2, -33.9, 0.85, 0.6], [144.9, -37.8, 0.8, 0.6],
+        [153, -27.5, 0.55, 0.42], [115.9, -32, 0.55, 0.42], [174.8, -36.9, 0.5, 0.38]
+      ];
+      nightCtx.fillStyle = '#000';
+      nightCtx.fillRect(0, 0, width, height);
+      nightCtx.globalCompositeOperation = 'lighter';
+      cities.forEach(([longitude, latitude, radius, intensity]) => {
+        const x = (longitude + 180) * width / 360;
+        const y = (90 - latitude) * height / 180;
+        const radiusY = radius * 2.2 * height / 180;
+        const radiusX = Math.min(radius * 2.2 / Math.max(0.3, Math.cos(latitude * Math.PI / 180)), 8) * width / 360;
+        nightCtx.save();
+        nightCtx.translate(x, y);
+        nightCtx.scale(radiusX, radiusY);
+        const gradient = nightCtx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        gradient.addColorStop(0, `rgba(255, 242, 190, ${intensity})`);
+        gradient.addColorStop(0.14, `rgba(255, 199, 110, ${intensity * 0.82})`);
+        gradient.addColorStop(0.48, `rgba(255, 137, 48, ${intensity * 0.3})`);
+        gradient.addColorStop(1, 'rgba(255, 125, 35, 0)');
+        nightCtx.fillStyle = gradient;
+        nightCtx.fillRect(-1, -1, 2, 2);
+        nightCtx.restore();
+      });
+      nightCtx.globalCompositeOperation = 'source-over';
+      // Subtle, wispy cloud layer so continents & city lights remain crisp
+      const cloudCanvas = document.createElement('canvas');
+      cloudCanvas.width = width;
+      cloudCanvas.height = height;
+      const cloudCtx = cloudCanvas.getContext('2d');
+      const cloudImg = cloudCtx.createImageData(width, height);
+
+      for (let y = 0; y < height; y++) {
+        const v = y / height;
+        const lat = 90 - v * 180;
+        for (let x = 0; x < width; x++) {
+          const u = x / width;
+          const nx = Math.cos(u * Math.PI * 2) * 2.8 + 1.2;
+          const nz = Math.sin(u * Math.PI * 2) * 2.8 + 1.2;
+          const ny = v * 5.6;
+          const cVal = fbm(nx * 1.8 + 11.2, nz * 1.8 - 8.4, 4);
+          const density = Math.max(0, Math.min(1, (cVal - 0.56) * 2.5));
+          const idx = (y * width + x) * 4;
+          cloudImg.data[idx] = 210;
+          cloudImg.data[idx + 1] = 218;
+          cloudImg.data[idx + 2] = 228;
+          cloudImg.data[idx + 3] = Math.round(density * 72);
+        }
+      }
+      cloudCtx.putImageData(cloudImg, 0, 0);
+
+      const albedoMap = new THREE.CanvasTexture(albedoCanvas);
+      albedoMap.needsUpdate = true;
+
+      const specularMap = new THREE.CanvasTexture(specCanvas);
+      specularMap.needsUpdate = true;
+
+      const nightMap = new THREE.CanvasTexture(nightCanvas);
+      nightMap.needsUpdate = true;
+
+      const cloudMap = new THREE.CanvasTexture(cloudCanvas);
+      cloudMap.needsUpdate = true;
+
+      return {
+        albedoMap,
+        specularMap,
+        nightMap,
+        cloudMap
+      };
+    }
+
+    const earthTextures = generatePhotorealisticEarthTextures();
+
+    // Custom Day/Night Terminator Shader Material with Deep Dark Night Side & City Lights
+    const earthGeo = new THREE.SphereGeometry(EARTH_RADIUS, 72, 72);
+    const earthMat = new THREE.ShaderMaterial({
+      uniforms: {
+        dayTexture: { value: earthTextures.albedoMap },
+        nightTexture: { value: earthTextures.nightMap },
+        specularMap: { value: earthTextures.specularMap },
+        sunDirection: { value: sunDirection }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPosition;
+        void main() {
+          vUv = uv;
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldPosition = worldPos.xyz;
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D dayTexture;
+        uniform sampler2D nightTexture;
+        uniform sampler2D specularMap;
+        uniform vec3 sunDirection;
+
+        varying vec2 vUv;
+        varying vec3 vWorldNormal;
+        varying vec3 vWorldPosition;
+
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 L = normalize(sunDirection);
+          vec3 V = normalize(cameraPosition - vWorldPosition);
+          vec3 H = normalize(L + V);
+
+          float NdotL = dot(N, L);
+          // Broad twilight terminator across the globe
+          float dayFactor = smoothstep(-0.24, 0.34, NdotL);
+          float diffuse = max(NdotL, 0.0);
+
+          vec3 dayColor = texture2D(dayTexture, vUv).rgb;
+          vec3 nightLights = texture2D(nightTexture, vUv).rgb;
+          float specMask = texture2D(specularMap, vUv).r;
+
+          float specAngle = max(dot(N, H), 0.0);
+          float specular = pow(specAngle, 56.0) * specMask * 0.32 * smoothstep(0.05, 0.30, NdotL);
+
+          vec3 litSurface = dayColor * (diffuse * 0.92 + 0.06) + vec3(0.75, 0.84, 0.96) * specular;
+          // Keep the night hemisphere dim, but preserve enough surface color to read continents.
+          vec3 darkSurface = dayColor * 0.15 + vec3(0.006, 0.012, 0.024) + nightLights * (1.0 - smoothstep(-0.22, 0.14, NdotL)) * 1.5;
+
+          vec3 finalColor = clamp(mix(darkSurface, litSurface, dayFactor), 0.0, 1.0);
+          gl_FragColor = vec4(finalColor, 1.0);
+        }
+      `
+    });
+    const earthMesh = new THREE.Mesh(earthGeo, earthMat);
+    earthGroup.add(earthMesh);
+
+    // Subtle Cloud Layer Mesh
+    const cloudGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.01, 64, 64);
+    const cloudMat = new THREE.MeshLambertMaterial({
+      map: earthTextures.cloudMap,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false
+    });
+    const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
+    earthGroup.add(cloudMesh);
+
+    // Thin, Subtle Blue Atmospheric Rim Glow on Lit Limb (Matching Reference Screenshot)
+    const atmosGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.028, 64, 64);
+    const atmosMat = new THREE.ShaderMaterial({
+      transparent: true,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      uniforms: {
+        sunDirection: { value: sunDirection }
+      },
+      vertexShader: `
+        varying vec3 vNormal;
+        varying vec3 vWorldNormal;
+        void main() {
+          vNormal = normalize(normalMatrix * normal);
+          vWorldNormal = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 sunDirection;
+        varying vec3 vNormal;
+        varying vec3 vWorldNormal;
+        void main() {
+          float viewDot = clamp(0.62 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 0.0, 1.0);
+          float rim = pow(viewDot, 3.8);
+          float sunSide = smoothstep(-0.25, 0.55, dot(normalize(vWorldNormal), normalize(sunDirection)));
+          vec3 scatterColor = mix(vec3(0.05, 0.10, 0.18), vec3(0.24, 0.48, 0.85), sunSide);
+          gl_FragColor = vec4(scatterColor, 1.0) * rim * (0.15 + 0.85 * sunSide);
+        }
+      `
+    });
+    const atmosphereMesh = new THREE.Mesh(atmosGeo, atmosMat);
+    earthGroup.add(atmosphereMesh);
+
+    // --- 4. FAINT, PINPOINT DEEP-SPACE STARFIELD ---
+    function createStarfield() {
+      const starCount = 2400;
+      const positions = new Float32Array(starCount * 3);
+      const colors = new Float32Array(starCount * 3);
+
+      for (let i = 0; i < starCount; i++) {
+        const r = 170 + Math.random() * 220;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+        positions[i * 3 + 1] = r * Math.cos(phi);
+        positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+        const brightness = 0.25 + Math.random() * 0.42;
+        colors[i * 3] = brightness * 0.95;
+        colors[i * 3 + 1] = brightness * 0.96;
+        colors[i * 3 + 2] = brightness;
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      const mat = new THREE.PointsMaterial({
+        size: 0.34,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.65
+      });
+      scene.add(new THREE.Points(geo, mat));
+    }
+    createStarfield();
+
+    // Helper: Convert real-world LEO altitude (km) to Three.js scene radius
+    function altToRadius(altKm) {
+      return EARTH_RADIUS + 0.42 + (altKm / 1400) * 3.5;
+    }
+
+    // --- 5. TRACKED REAL-WORLD LEO SATELLITES (WITH ISS PRIMARY YELLOW TRAJECTORY & TELEMETRY) ---
+    const trackedAssetsData = [
+      {
+        id: 'iss',
+        name: 'ISS',
+        fullName: 'ISS (Zarya)',
+        category: 'Crewed Station',
+        altitudeKm: 417,
+        perigeeKm: '414.7',
+        apogeeKm: '419.1',
+        velocity: '7.66 km/s',
+        inclinationDeg: 51.6,
+        raanDeg: 18,
+        // Positioned over eastern North America on load just like the reference image
+        phase: 1.18,
+        speed: 0.14,
+        criticalTime: 13.5,
+        riskTime: 9.0,
+        isPrimaryYellow: true,
+        desc: 'Low-altitude crewed orbital laboratory exposed to secondary fragments decaying from higher shells.'
+      },
+      {
+        id: 'hubble',
+        name: 'HUBBLE',
+        fullName: 'Hubble Space Telescope',
+        category: 'Astrophysics',
+        altitudeKm: 540,
+        perigeeKm: '538.2',
+        apogeeKm: '542.8',
+        velocity: '7.59 km/s',
+        inclinationDeg: 28.5,
+        raanDeg: 85,
+        phase: 2.3,
+        speed: 0.13,
+        criticalTime: 10.5,
+        riskTime: 6.5,
+        isPrimaryYellow: false,
+        desc: 'Orbital observatory in lower-mid LEO operating without independent onboard propulsion for debris avoidance.'
+      },
+      {
+        id: 'starlink',
+        name: 'STARLINK-1',
+        fullName: 'Starlink Shell-1',
+        category: 'Constellation',
+        altitudeKm: 550,
+        perigeeKm: '547.5',
+        apogeeKm: '552.0',
+        velocity: '7.58 km/s',
+        inclinationDeg: 53.0,
+        raanDeg: 145,
+        phase: 3.9,
+        speed: 0.125,
+        criticalTime: 9.2,
+        riskTime: 5.5,
+        isPrimaryYellow: false,
+        desc: 'High-density broadband mesh shell where automated avoidance thrusters rapidly deplete propellant.'
+      },
+      {
+        id: 'iridium',
+        name: 'IRIDIUM-104',
+        fullName: 'Iridium NEXT-104',
+        category: 'Global Telecom',
+        altitudeKm: 780,
+        perigeeKm: '777.9',
+        apogeeKm: '781.4',
+        velocity: '7.46 km/s',
+        inclinationDeg: 86.4,
+        raanDeg: 210,
+        phase: 0.9,
+        speed: 0.11,
+        criticalTime: 2.8,
+        riskTime: 1.0,
+        isPrimaryYellow: false,
+        desc: 'Near-polar L-band voice/data relay for aviation and maritime routes inside the dense 800 km band.'
+      },
+      {
+        id: 'noaa19',
+        name: 'NOAA-19',
+        fullName: 'NOAA-19',
+        category: 'Meteorology',
+        altitudeKm: 870,
+        perigeeKm: '849.0',
+        apogeeKm: '868.5',
+        velocity: '7.41 km/s',
+        inclinationDeg: 98.7,
+        raanDeg: 275,
+        phase: 4.8,
+        speed: 0.105,
+        criticalTime: 4.2,
+        riskTime: 1.5,
+        isPrimaryYellow: false,
+        desc: 'Sun-synchronous polar weather satellite providing atmospheric sounding and storm tracking data.'
+      },
+      {
+        id: 'sentinel6',
+        name: 'SENTINEL-6',
+        fullName: 'Sentinel-6',
+        category: 'Earth Observation',
+        altitudeKm: 1336,
+        perigeeKm: '1334.8',
+        apogeeKm: '1337.9',
+        velocity: '7.18 km/s',
+        inclinationDeg: 66.0,
+        raanDeg: 320,
+        phase: 5.4,
+        speed: 0.09,
+        criticalTime: 15.8,
+        riskTime: 11.5,
+        isPrimaryYellow: false,
+        desc: 'High-LEO radar altimetry satellite measuring global ocean surface topography and sea-level rise.'
+      }
+    ];
+
+    const trackedObjects = [];
+    let selectedAssetId = 'iss';
+    let showLabels = true;
+
+    function initTrackedAssets() {
+      const assetListEl = document.getElementById('asset-list');
+      assetListEl.innerHTML = '';
+      labelsLayer.innerHTML = '';
+
+      trackedAssetsData.forEach(data => {
+        const radius = altToRadius(data.altitudeKm);
+        const incRad = THREE.MathUtils.degToRad(data.inclinationDeg);
+        const raanRad = THREE.MathUtils.degToRad(data.raanDeg);
+
+        const orbitGroup = new THREE.Group();
+        orbitGroup.rotation.y = raanRad;
+        orbitGroup.rotation.z = incRad;
+        scene.add(orbitGroup);
+
+        // Crisp Yellow Trajectory for ISS (and Selected Asset), Muted Slate for Others
+        const ringPoints = [];
+        const segments = 180;
+        for (let i = 0; i <= segments; i++) {
+          const theta = (i / segments) * Math.PI * 2;
+          ringPoints.push(new THREE.Vector3(Math.cos(theta) * radius, 0, Math.sin(theta) * radius));
+        }
+        const ringGeo = new THREE.BufferGeometry().setFromPoints(ringPoints);
+        const ringMat = new THREE.LineBasicMaterial({
+          color: data.isPrimaryYellow ? 0xe6df54 : 0x4b5563,
+          transparent: true,
+          opacity: data.isPrimaryYellow ? 0.88 : 0.24
+        });
+        const orbitLine = new THREE.Line(ringGeo, ringMat);
+        orbitGroup.add(orbitLine);
+
+        // Crisp Spherical Marker Node (Yellow dot for ISS matching reference image)
+        const satGroup = new THREE.Group();
+        const markerMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(data.isPrimaryYellow ? 0.13 : 0.085, 16, 16),
+          new THREE.MeshBasicMaterial({
+            color: data.isPrimaryYellow ? 0xf2ea5c : 0x8ea4ba
+          })
+        );
+        satGroup.add(markerMesh);
+        orbitGroup.add(satGroup);
+
+        // Extra representative constellation nodes for Starlink Shell-1
+        const extraNodes = [];
+        if (data.id === 'starlink') {
+          for (let k = 1; k <= 5; k++) {
+            const node = new THREE.Mesh(
+              new THREE.SphereGeometry(0.055, 10, 10),
+              new THREE.MeshBasicMaterial({ color: 0x6c7c8f })
+            );
+            orbitGroup.add(node);
+            extraNodes.push({ mesh: node, offset: (k * Math.PI * 2) / 6 });
+          }
+        }
+
+        // Direct On-Globe Monospace Telemetry Text (No heavy box, matching reference screenshot)
+        const labelEl = document.createElement('div');
+        labelEl.className = 'sat-label';
+        labelEl.innerHTML = `
+          <div class="sat-readout ${data.isPrimaryYellow ? '' : 'secondary-sat'}" id="badge-${data.id}">
+            <div class="sat-readout-title">${data.name}</div>
+            <div class="sat-readout-sub" id="sub1-${data.id}">Per: ${data.perigeeKm} km | Apo: ${data.apogeeKm} km</div>
+            <div class="sat-readout-sub" id="sub2-${data.id}">Lat: 39.63° | Lon: -77.44° | Vel: ${data.velocity}</div>
+          </div>
+        `;
+        labelEl.addEventListener('click', () => selectAsset(data.id, true));
+        labelsLayer.appendChild(labelEl);
+
+        // Compact Left-Panel Roster Item
+        const listBtn = document.createElement('button');
+        listBtn.id = `roster-${data.id}`;
+        listBtn.className = 'w-full text-left px-2.5 py-2 rounded-[10px] bg-[#1f2227]/80 hover:bg-[#2a2e35] border border-[#32363d] flex items-center justify-between transition cursor-pointer';
+        listBtn.innerHTML = `
+          <div>
+            <p class="text-xs font-medium text-[#c8ccd2]">${data.fullName}</p>
+            <p class="font-mono-tech text-[10px] text-[#8f959e]">${data.altitudeKm.toLocaleString()} km • ${data.inclinationDeg}°</p>
+          </div>
+          <span id="roster-status-${data.id}" class="font-mono-tech text-[10px] px-2 py-0.5 rounded-[8px] bg-[#292d34] text-[#9fb0c2]">Nominal</span>
+        `;
+        listBtn.addEventListener('click', () => selectAsset(data.id, true));
+        assetListEl.appendChild(listBtn);
+
+        trackedObjects.push({
+          ...data,
+          radius,
+          angle: data.phase,
+          status: 'Nominal',
+          orbitGroup,
+          orbitLine,
+          satGroup,
+          markerMesh,
+          extraNodes,
+          labelEl,
+          latDeg: 39.63,
+          lonDeg: -77.44
+        });
+      });
+
+      selectAsset('iss', false);
+    }
+
+    function selectAsset(id, focusCamera = false) {
+      selectedAssetId = id;
+      const asset = trackedObjects.find(a => a.id === id);
+      if (!asset) return;
+
+      trackedObjects.forEach(a => {
+        const el = document.getElementById(`roster-${a.id}`);
+        if (el) {
+          el.classList.toggle('border-[#6c859e]', a.id === id);
+          el.classList.toggle('bg-[#2c3139]', a.id === id);
+        }
+
+        // Highlight selected asset's orbital ring in crisp yellow if still nominal
+        if (a.status === 'Nominal') {
+          const isHighlighted = a.id === id || a.isPrimaryYellow;
+          a.orbitLine.material.color.setHex(isHighlighted ? 0xe6df54 : 0x4b5563);
+          a.orbitLine.material.opacity = isHighlighted ? 0.85 : 0.22;
+          a.markerMesh.material.color.setHex(isHighlighted ? 0xf2ea5c : 0x8ea4ba);
+        }
+      });
+
+      document.getElementById('insp-category').textContent = asset.category;
+      document.getElementById('insp-name').textContent = asset.fullName;
+      document.getElementById('insp-alt').textContent = `${asset.perigeeKm} / ${asset.apogeeKm}`;
+      document.getElementById('insp-inc').textContent = `${asset.latDeg.toFixed(1)}° / ${asset.lonDeg.toFixed(1)}°`;
+      document.getElementById('insp-vel').textContent = asset.velocity;
+      document.getElementById('insp-desc').textContent = asset.desc;
+
+      updateInspectorStatusBadge(asset);
+
+      if (focusCamera) {
+        const worldPos = new THREE.Vector3();
+        asset.satGroup.getWorldPosition(worldPos);
+        const dir = worldPos.clone().normalize();
+        camera.position.copy(dir.multiplyScalar(asset.radius + 13.0));
+        controls.target.set(0, 0, 0);
+      }
+    }
+
+    function updateInspectorStatusBadge(asset) {
+      const statusEl = document.getElementById('insp-status');
+      if (asset.status === 'Nominal') {
+        statusEl.textContent = 'Nominal';
+        statusEl.className = 'font-mono-tech text-[10px] px-2 py-0.5 rounded-[10px] bg-[#2a2d33] text-[#9fb0c2] border border-[#3c4048]';
+      } else if (asset.status === 'Collision Warning') {
+        statusEl.textContent = 'Collision Warning';
+        statusEl.className = 'font-mono-tech text-[10px] px-2 py-0.5 rounded-[10px] bg-[#4a4133] text-[#d4be96] border border-[#695b45]';
+      } else {
+        statusEl.textContent = 'Offline / Destroyed';
+        statusEl.className = 'font-mono-tech text-[10px] px-2 py-0.5 rounded-[10px] bg-[#4a3636] text-[#d1a8a8] border border-[#634747]';
+      }
+    }
+
+    // --- 6. BASELINE & CASCADE DEBRIS PARTICLE SYSTEM ---
+    const BASE_DEBRIS_COUNT = 2600;
+    const CASCADE_DEBRIS_COUNT = 5800;
+    const TOTAL_PARTICLES = BASE_DEBRIS_COUNT + CASCADE_DEBRIS_COUNT;
+
+    const particlePositions = new Float32Array(TOTAL_PARTICLES * 3);
+    const particleColors = new Float32Array(TOTAL_PARTICLES * 3);
+    const particleData = [];
+
+    const debrisGeometry = new THREE.BufferGeometry();
+    debrisGeometry.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+    debrisGeometry.setAttribute('color', new THREE.BufferAttribute(particleColors, 3));
+
+    const debrisMaterial = new THREE.PointsMaterial({
+      size: 0.095,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false
+    });
+
+    const debrisPoints = new THREE.Points(debrisGeometry, debrisMaterial);
+    scene.add(debrisPoints);
+
+    // Subtle Impact Flash
+    const flashGeo = new THREE.SphereGeometry(0.24, 20, 20);
+    const flashMat = new THREE.MeshBasicMaterial({
+      color: 0xe6df54,
+      transparent: true,
+      opacity: 0
+    });
+    const flashMesh = new THREE.Mesh(flashGeo, flashMat);
+    scene.add(flashMesh);
+
+    function initDebrisParticles() {
+      particleData.length = 0;
+
+      for (let i = 0; i < TOTAL_PARTICLES; i++) {
+        const isCascade = i >= BASE_DEBRIS_COUNT;
+
+        if (!isCascade) {
+          const isDenseBand = Math.random() < 0.65;
+          const altKm = isDenseBand
+            ? 720 + Math.random() * 210
+            : 360 + Math.random() * 1020;
+          const radius = altToRadius(altKm);
+          const inc = THREE.MathUtils.degToRad((Math.random() - 0.5) * 165);
+          const raan = Math.random() * Math.PI * 2;
+          const angle = Math.random() * Math.PI * 2;
+          const speed = (0.14 + Math.random() * 0.12) * (Math.random() < 0.15 ? -1 : 1);
+
+          particleData.push({
+            isCascade: false,
+            active: true,
+            radius,
+            inc,
+            raan,
+            angle,
+            speed,
+            spawnDelay: 0
+          });
+
+          const shade = 0.42 + Math.random() * 0.22;
+          particleColors[i * 3] = shade;
+          particleColors[i * 3 + 1] = shade + 0.02;
+          particleColors[i * 3 + 2] = shade + 0.05;
+        } else {
+          const spawnDelay = Math.pow(Math.random(), 1.35) * 14.5;
+          const targetAltKm = 370 + Math.random() * 1020;
+          const targetRadius = altToRadius(targetAltKm);
+          const inc = THREE.MathUtils.degToRad((Math.random() - 0.5) * 180);
+          const raan = Math.random() * Math.PI * 2;
+          const angle = Math.random() * Math.PI * 2;
+          const speed = (0.24 + Math.random() * 0.24) * (Math.random() < 0.35 ? -1 : 1);
+
+          particleData.push({
+            isCascade: true,
+            active: false,
+            radius: altToRadius(820),
+            targetRadius,
+            inc,
+            raan,
+            angle,
+            speed,
+            spawnDelay
+          });
+
+          particlePositions[i * 3] = 0;
+          particlePositions[i * 3 + 1] = 0;
+          particlePositions[i * 3 + 2] = 0;
+
+          const isYellowTint = Math.random() < 0.55;
+          particleColors[i * 3] = isYellowTint ? 0.88 : 0.82;
+          particleColors[i * 3 + 1] = isYellowTint ? 0.82 : 0.52;
+          particleColors[i * 3 + 2] = isYellowTint ? 0.34 : 0.42;
+        }
+      }
+
+      debrisGeometry.attributes.position.needsUpdate = true;
+      debrisGeometry.attributes.color.needsUpdate = true;
+    }
+
+    // --- 7. CASCADE SIMULATION STATE & LOGIC ---
+    let simState = 'NOMINAL';
+    let cascadeElapsed = 0;
+    let simSpeed = 1.0;
+    const CASCADE_DURATION = 18.0;
+
+    function triggerCascade() {
+      if (simState !== 'NOMINAL') return;
+      simState = 'CASCADING';
+      cascadeElapsed = 0;
+
+      const statusPill = document.getElementById('sim-status-pill');
+      statusPill.textContent = 'Cascade Active';
+      statusPill.className = 'font-mono-tech text-[10px] px-2.5 py-1 rounded-[10px] bg-[#4a3636] text-[#d1a8a8] border border-[#634747] shrink-0';
+
+      document.getElementById('cascade-progress-wrap').classList.remove('hidden');
+      const triggerBtn = document.getElementById('trigger-cascade-btn');
+      triggerBtn.disabled = true;
+      triggerBtn.classList.add('opacity-45', 'cursor-not-allowed');
+
+      const iridium = trackedObjects.find(a => a.id === 'iridium');
+      if (iridium) {
+        iridium.satGroup.getWorldPosition(flashMesh.position);
+      } else {
+        flashMesh.position.set(altToRadius(820), 0, 0);
+      }
+      flashMesh.scale.set(1, 1, 1);
+      flashMat.opacity = 0.85;
+    }
+
+    function resetSimulation() {
+      simState = 'NOMINAL';
+      cascadeElapsed = 0;
+      flashMat.opacity = 0;
+
+      const statusPill = document.getElementById('sim-status-pill');
+      statusPill.textContent = 'Nominal';
+      statusPill.className = 'font-mono-tech text-[10px] px-2.5 py-1 rounded-[10px] bg-[#32363d] text-[#9fb0c2] border border-[#434851] shrink-0';
+
+      document.getElementById('cascade-progress-wrap').classList.add('hidden');
+      document.getElementById('cascade-progress-bar').style.width = '0%';
+
+      const triggerBtn = document.getElementById('trigger-cascade-btn');
+      triggerBtn.disabled = false;
+      triggerBtn.classList.remove('opacity-45', 'cursor-not-allowed');
+
+      const summaryBtn = document.getElementById('open-summary-btn');
+      summaryBtn.classList.add('hidden');
+      summaryBtn.classList.remove('flex');
+
+      document.getElementById('stat-trackable').textContent = '67,420';
+      document.getElementById('stat-trackable').className = 'font-mono-tech text-xs font-medium text-[#c8ccd2] mt-0.5 block';
+      document.getElementById('stat-prob').textContent = '0.04 / yr';
+      document.getElementById('stat-prob').className = 'font-mono-tech text-xs font-medium text-[#c8ccd2] mt-0.5 block';
+      document.getElementById('stat-active').textContent = '6 / 6';
+      document.getElementById('stat-active').className = 'font-mono-tech text-xs font-medium text-[#9fb0c2] mt-0.5 block';
+
+      trackedObjects.forEach(asset => {
+        asset.status = 'Nominal';
+        const isHighlighted = asset.id === selectedAssetId || asset.isPrimaryYellow;
+        asset.markerMesh.material.color.setHex(isHighlighted ? 0xf2ea5c : 0x8ea4ba);
+        asset.orbitLine.material.color.setHex(isHighlighted ? 0xe6df54 : 0x4b5563);
+        asset.orbitLine.material.opacity = isHighlighted ? 0.85 : 0.22;
+        asset.extraNodes.forEach(n => n.mesh.material.color.setHex(0x6c7c8f));
+
+        const badge = document.getElementById(`badge-${asset.id}`);
+        if (badge) {
+          badge.className = `sat-readout ${asset.isPrimaryYellow ? '' : 'secondary-sat'}`;
+        }
+
+        const rStatus = document.getElementById(`roster-status-${asset.id}`);
+        if (rStatus) {
+          rStatus.textContent = 'Nominal';
+          rStatus.className = 'font-mono-tech text-[10px] px-2 py-0.5 rounded-[8px] bg-[#292d34] text-[#9fb0c2]';
+        }
+      });
+
+      selectAsset(selectedAssetId, false);
+      initDebrisParticles();
+    }
+
+    function setAssetStatus(asset, newStatus) {
+      if (asset.status === newStatus) return;
+      asset.status = newStatus;
+
+      const badge = document.getElementById(`badge-${asset.id}`);
+      const rStatus = document.getElementById(`roster-status-${asset.id}`);
+
+      if (newStatus === 'Collision Warning') {
+        asset.markerMesh.material.color.setHex(0xd9a05b);
+        asset.orbitLine.material.color.setHex(0xb58648);
+        asset.orbitLine.material.opacity = 0.65;
+        if (badge) badge.className = 'sat-readout status-risk';
+        if (rStatus) {
+          rStatus.textContent = 'Warning';
+          rStatus.className = 'font-mono-tech text-[10px] px-2 py-0.5 rounded-[8px] bg-[#4a4133] text-[#d4be96]';
+        }
+      } else if (newStatus === 'Offline / Destroyed') {
+        asset.markerMesh.material.color.setHex(0xc96969);
+        asset.orbitLine.material.color.setHex(0x964c4c);
+        asset.orbitLine.material.opacity = 0.55;
+        if (badge) badge.className = 'sat-readout status-destroyed';
+        if (rStatus) {
+          rStatus.textContent = 'Offline';
+          rStatus.className = 'font-mono-tech text-[10px] px-2 py-0.5 rounded-[8px] bg-[#4a3636] text-[#d1a8a8]';
+        }
+      }
+
+      const activeCount = trackedObjects.filter(a => a.status !== 'Offline / Destroyed').length;
+      const activeEl = document.getElementById('stat-active');
+      activeEl.textContent = `${activeCount} / ${trackedObjects.length}`;
+      if (activeCount < trackedObjects.length) {
+        activeEl.className = 'font-mono-tech text-xs font-medium text-[#c48b8b] mt-0.5 block';
+      }
+
+      if (asset.id === selectedAssetId) {
+        updateInspectorStatusBadge(asset);
+      }
+    }
+
+    // --- 8. ANIMATION LOOP ---
+    const clock = new THREE.Clock();
+    const tempVec = new THREE.Vector3();
+    const localEarthVec = new THREE.Vector3();
+
+    function updateSimulation(dt) {
+      earthMesh.rotation.y += dt * 0.012;
+      cloudMesh.rotation.y += dt * 0.018;
+
+      if (flashMat.opacity > 0) {
+        flashMesh.scale.addScalar(dt * 11);
+        flashMat.opacity = Math.max(0, flashMat.opacity - dt * 1.1);
+      }
+
+      if (simState === 'CASCADING') {
+        cascadeElapsed += dt;
+        const progress = Math.min(1, cascadeElapsed / CASCADE_DURATION);
+
+        document.getElementById('cascade-progress-bar').style.width = `${(progress * 100).toFixed(1)}%`;
+        document.getElementById('cascade-timer').textContent = `T+${cascadeElapsed.toFixed(1)}s`;
+
+        const trackable = Math.floor(67420 + progress * 148500);
+        const flux = (0.04 + Math.pow(progress, 1.5) * 42.8).toFixed(2);
+
+        const trackEl = document.getElementById('stat-trackable');
+        trackEl.textContent = trackable.toLocaleString();
+        if (progress > 0.25) {
+          trackEl.className = 'font-mono-tech text-xs font-medium text-[#c9ab78] mt-0.5 block';
+        }
+
+        const probEl = document.getElementById('stat-prob');
+        probEl.textContent = `${flux} / yr`;
+        if (progress > 0.35) {
+          probEl.className = 'font-mono-tech text-xs font-medium text-[#c48b8b] mt-0.5 block';
+        }
+
+        if (cascadeElapsed > 5.0) {
+          document.getElementById('cascade-stage-text').textContent =
+            'Secondary collisions in 750–900 km polar band — debris expanding across shells';
+        }
+
+        trackedObjects.forEach(asset => {
+          if (cascadeElapsed >= asset.criticalTime) {
+            setAssetStatus(asset, 'Offline / Destroyed');
+          } else if (cascadeElapsed >= asset.riskTime) {
+            setAssetStatus(asset, 'Collision Warning');
+          }
+        });
+
+        if (progress >= 1) {
+          simState = 'SATURATED';
+          document.getElementById('sim-status-pill').textContent = 'Shell Saturated';
+          document.getElementById('cascade-stage-text').textContent =
+            'Critical debris density reached across Low Earth Orbit';
+
+          const summaryBtn = document.getElementById('open-summary-btn');
+          summaryBtn.classList.remove('hidden');
+          summaryBtn.classList.add('flex');
+
+          setTimeout(() => {
+            if (simState === 'SATURATED') {
+              openImpactModal();
+            }
+          }, 900);
+        }
+      }
+
+      // Update Satellites, Live Sub-Satellite Lat/Lon Telemetry & 2D Labels
+      trackedObjects.forEach(asset => {
+        asset.angle += dt * asset.speed;
+        const x = Math.cos(asset.angle) * asset.radius;
+        const z = Math.sin(asset.angle) * asset.radius;
+        asset.satGroup.position.set(x, 0, z);
+
+        // Compute live geodetic Latitude & Longitude relative to rotating Earth
+        asset.satGroup.getWorldPosition(tempVec);
+        localEarthVec.copy(tempVec);
+        earthMesh.worldToLocal(localEarthVec);
+        const rLen = localEarthVec.length();
+        const lat = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(localEarthVec.y / rLen, -1, 1)));
+        const lon = THREE.MathUtils.radToDeg(Math.atan2(localEarthVec.z, localEarthVec.x));
+        asset.latDeg = lat;
+        asset.lonDeg = lon;
+
+        const sub2El = document.getElementById(`sub2-${asset.id}`);
+        if (sub2El) {
+          sub2El.textContent = `Lat: ${lat.toFixed(2)}° | Lon: ${lon.toFixed(2)}° | Vel: ${asset.velocity}`;
+        }
+        if (asset.id === selectedAssetId) {
+          document.getElementById('insp-inc').textContent = `${lat.toFixed(1)}° / ${lon.toFixed(1)}°`;
+        }
+
+        asset.extraNodes.forEach(node => {
+          const a = asset.angle + node.offset;
+          node.mesh.position.set(Math.cos(a) * asset.radius, 0, Math.sin(a) * asset.radius);
+        });
+
+        // Show full telemetry readout for ISS & currently selected satellite; compact label for others
+        const isDetailed = asset.isPrimaryYellow || asset.id === selectedAssetId;
+        const sub1El = document.getElementById(`sub1-${asset.id}`);
+        if (sub1El) sub1El.style.display = isDetailed ? 'block' : 'none';
+        if (sub2El) sub2El.style.display = isDetailed ? 'block' : 'none';
+
+        if (showLabels) {
+          tempVec.project(camera);
+          const isBehindCamera = tempVec.z > 1;
+          const screenX = (tempVec.x * 0.5 + 0.5) * window.innerWidth;
+          const screenY = (-tempVec.y * 0.5 + 0.5) * window.innerHeight;
+
+          if (isBehindCamera) {
+            asset.labelEl.style.opacity = '0';
+            asset.labelEl.style.pointerEvents = 'none';
+          } else {
+            asset.labelEl.style.opacity = isDetailed ? '1' : '0.68';
+            asset.labelEl.style.pointerEvents = 'auto';
+            asset.labelEl.style.left = `${screenX}px`;
+            asset.labelEl.style.top = `${screenY}px`;
+          }
+        } else {
+          asset.labelEl.style.opacity = '0';
+          asset.labelEl.style.pointerEvents = 'none';
+        }
+      });
+
+      // Update Debris Particles
+      for (let i = 0; i < TOTAL_PARTICLES; i++) {
+        const p = particleData[i];
+
+        if (p.isCascade) {
+          if (simState === 'NOMINAL' || cascadeElapsed < p.spawnDelay) {
+            continue;
+          }
+          p.active = true;
+          p.radius += (p.targetRadius - p.radius) * Math.min(1, dt * 1.35);
+        }
+
+        p.angle += dt * p.speed;
+
+        const cosA = Math.cos(p.angle);
+        const sinA = Math.sin(p.angle);
+        const x0 = cosA * p.radius;
+        const z0 = sinA * p.radius;
+
+        const x1 = x0 * Math.cos(p.inc);
+        const y1 = x0 * Math.sin(p.inc);
+        const z1 = z0;
+
+        const cosR = Math.cos(p.raan);
+        const sinR = Math.sin(p.raan);
+
+        particlePositions[i * 3] = x1 * cosR + z1 * sinR;
+        particlePositions[i * 3 + 1] = y1;
+        particlePositions[i * 3 + 2] = -x1 * sinR + z1 * cosR;
+      }
+
+      debrisGeometry.attributes.position.needsUpdate = true;
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const rawDt = Math.min(clock.getDelta(), 0.1);
+      const dt = rawDt * simSpeed;
+
+      updateSimulation(dt);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    // --- 9. UI EVENT LISTENERS & MODAL CONTROLS ---
+    function openImpactModal() {
+      const modal = document.getElementById('impact-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeImpactModal() {
+      const modal = document.getElementById('impact-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    document.getElementById('trigger-cascade-btn').addEventListener('click', triggerCascade);
+    document.getElementById('reset-sim-btn').addEventListener('click', resetSimulation);
+    document.getElementById('open-summary-btn').addEventListener('click', openImpactModal);
+    document.getElementById('close-modal-btn').addEventListener('click', closeImpactModal);
+    document.getElementById('modal-close-footer-btn').addEventListener('click', closeImpactModal);
+    document.getElementById('modal-reset-btn').addEventListener('click', () => {
+      closeImpactModal();
+      resetSimulation();
+    });
+
+    document.getElementById('reset-camera-btn').addEventListener('click', () => {
+      camera.position.set(-2.5, 5.2, 31.5);
+      controls.target.set(0, 0, 0);
+    });
+
+    document.getElementById('toggle-labels-btn').addEventListener('click', () => {
+      showLabels = !showLabels;
+      const btn = document.getElementById('toggle-labels-btn');
+      btn.classList.toggle('text-[#d6dade]', showLabels);
+    });
+
+    const speedSlider = document.getElementById('speed-slider');
+    const speedValue = document.getElementById('speed-value');
+    speedSlider.addEventListener('input', (e) => {
+      simSpeed = parseFloat(e.target.value);
+      speedValue.textContent = `${simSpeed.toFixed(1)}x`;
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    window.addEventListener('load', function () {
+      initTrackedAssets();
+      initDebrisParticles();
+      animate();
+    }, { once: true });
+  </script>
+</body>
+</html>
